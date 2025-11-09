@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Bank of Mum & Dad — Standalone</title>
+  <meta name="theme-color" content="#111827"/>
+  <style>
+    :root { --bg:#f8fafc; --card:#fff; --border:#e5e7eb; --text:#0f172a; --muted:#64748b; }
+    *{box-sizing:border-box} body{margin:0;font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;background:linear-gradient(#fff,#f8fafc);color:var(--text)}
+    .container{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+    .wrap{width:100%;max-width:420px;margin:0 auto}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:16px;box-shadow:0 1px 2px rgba(0,0,0,.04);overflow:hidden}
+    .card-header{padding:16px;border-bottom:1px solid var(--border)}
+    .card-title{display:flex;align-items:center;gap:8px;font-size:20px;font-weight:700}
+    .card-desc{color:var(--muted);font-size:14px}
+    .card-content{padding:16px}
+    .h1{font-size:24px;font-weight:700;margin:0}
+    .row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .mt-2{margin-top:8px}.mt-3{margin-top:12px}.mt-4{margin-top:16px}.mb-2{margin-bottom:8px}.mb-3{margin-bottom:12px}
+    .small{font-size:12px;color:var(--muted)}
+    .input,.select,.textarea,.button{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:#fff;font-size:14px}
+    .textarea{min-height:80px;resize:vertical}
+    .button{cursor:pointer;border-color:#1f2937;background:#111827;color:#fff}
+    .button.secondary{background:#f8fafc;color:#111827;border-color:var(--border)}
+    .button.icon{width:40px;height:40px;display:inline-flex;align-items:center;justify-content:center;padding:0}
+    .button:disabled{opacity:.6;cursor:not-allowed}
+    .kv{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .money{font-size:28px;font-weight:800}
+    .chat{border:1px solid var(--border);border-radius:16px;padding:12px}
+    .chat-log{height:200px;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding-right:4px}
+    .bubble{display:inline-block;padding:8px 12px;border-radius:16px;background:#f1f5f9;max-width:85%}
+    .bubble.you{background:#111827;color:#fff;align-self:flex-end}
+    .toggle{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+    .debug{border:1px solid var(--border);border-radius:12px;padding:8px;font-size:12px}
+    .linklike{border:none;background:none;color:#334155;text-decoration:underline;cursor:pointer;font-size:12px;padding:0}
+    .modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center}
+    .modal{width:92%;max-width:420px;background:#fff;border:1px solid var(--border);border-radius:16px}
+    .modal-header{padding:16px;border-bottom:1px solid var(--border);font-weight:700}
+    .modal-content{padding:16px}
+    .footer{text-align:center;font-size:11px;color:var(--muted);margin-top:12px}
+    hr{border:none;border-top:1px solid var(--border);margin:8px 0}
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <script>
+    const fmt = new Intl.NumberFormat(undefined, { style:'currency', currency:'GBP', maximumFractionDigits:2 });
+    const storageKey = 'bomd_standalone_v2';
+    const initial = {
+      onboarded:false,
+      user:{ name:'', milestone:'', monthlyAmount:100, payday:25, parentPersona:'mum-dad' },
+      account:{ balancePence:0, lastDepositISO:null, startedISO:null, hideBalance:true },
+      fund:{ name:'Cash ISA — Low Risk Tracker (Demo)', nav:1.0, lastUpdateISO:new Date().toISOString() },
+      chat:{ messages:[] }
+    };
+    const labels = p => (p==='mum'?'Mum':p==='dad'?'Dad':p==='two-mums'?'Mums':p==='two-dads'?'Dads':'Mum & Dad');
+
+    function load(){ try{ const raw = localStorage.getItem(storageKey); return raw?JSON.parse(raw):initial }catch{ return initial } }
+    function save(s){ try{ localStorage.setItem(storageKey, JSON.stringify(s)) }catch{} }
+
+    // --- Tiny DOM helpers
+    const el = (tag, props={}, ...children) => {
+      const n = document.createElement(tag);
+      Object.entries(props).forEach(([k,v])=>{
+        if(k==='class') n.className = v;
+        else if(k.startsWith('on') && typeof v==='function') n.addEventListener(k.slice(2).toLowerCase(), v);
+        else if(k==='html') n.innerHTML = v;
+        else n.setAttribute(k, v);
+      });
+      children.flat().forEach(c=> n.append(c instanceof Node ? c : document.createTextNode(c)));
+      return n;
+    };
+
+    // --- App state
+    let state = load();
+    const app = document.getElementById('app');
+
+    // --- Render functions
+    function render(){
+      app.innerHTML = '';
+      if(!state.onboarded){ app.append(renderOnboarding()); return; }
+      app.append(renderDashboard());
+    }
+
+    function renderHeader(){
+      return el('div', { class:'mb-3' },
+        el('div', { class:'row' },
+          el('h1', { class:'h1' }, `Hi ${state.user.name||'there'} 👋`),
+          el('span', { class:'small' }, '🔒')
+        ),
+        el('div', { class:'small' }, `Your savings are guarded by `, el('b',{}, labels(state.user.parentPersona)), `.`)
+      );
+    }
+
+    function renderAccount(){
+      const balance = state.account.hideBalance ? el('span', { class:'small' }, '🙈 Hidden') : fmt.format((state.account.balancePence||0)/100);
+      return el('div', { class:'card mt-3' },
+        el('div', { class:'card-content' },
+          el('div', { class:'row' },
+            el('div', {},
+              el('div', { class:'small' }, 'Cash ISA (Demo)'),
+              el('div', { class:'money' }, balance)
+            ),
+            el('div', {},
+              el('div', { class:'small' }, 'Standing order'),
+              el('div', {}, el('b',{}, fmt.format(state.user.monthlyAmount||0)), ' / mo')
+            )
+          ),
+          el('div', { class:'row mt-3' },
+            el('div', { class:'small' }, `Last deposit: ${state.account.lastDepositISO ? new Date(state.account.lastDepositISO).toLocaleDateString() : '—'}`)
+          )
+        )
+      );
+    }
+
+    function renderFund(){
+      return el('div', { class:'card mt-3' },
+        el('div', { class:'card-header' },
+          el('div', { class:'card-title' }, '📈 ', state.fund.name),
+          el('div', { class:'card-desc' }, `Unit price (NAV): ${state.fund.nav.toFixed(4)} · Updated ${new Date(state.fund.lastUpdateISO).toLocaleTimeString()}`)
+        ),
+        el('div', { class:'card-content small' }, 'Mock low-risk fund. No real investing.')
+      );
+    }
+
+    function renderProviders(){
+      return el('div', { class:'card mt-3' },
+        el('div', { class:'card-header' },
+          el('div', { class:'card-title' }, '🔗 Connect your bank'),
+          el('div', { class:'card-desc' }, 'Real providers (demo): TrueLayer, Plaid EU, Yapily')
+        ),
+        el('div', { class:'card-content' },
+          el('div', { class:'kv' },
+            el('button', { class:'button secondary', disabled:true }, 'Continue with TrueLayer'),
+            el('button', { class:'button secondary', disabled:true }, 'Continue with Plaid EU')
+          ),
+          el('div', { class:'small mt-2' }, 'These would open provider OAuth flows in production.')
+        )
+      );
+    }
+
+    function renderStandingOrder(){
+      const amountInput = el('input', { type:'number', class:'input', value: state.user.monthlyAmount||100 });
+      const dayInput = el('input', { type:'number', class:'input', min:'1', max:'28', value: state.user.payday||25 });
+      const saveBtn = el('button', { class:'button', onClick: ()=>{
+        state.user.monthlyAmount = Number(amountInput.value)||0;
+        state.user.payday = Number(dayInput.value)||1;
+        save(state); render();
+      }}, 'Save');
+      const depositBtn = el('button', { class:'button secondary', onClick: ()=>{
+        const p = Math.round((Number(amountInput.value)||0)*100);
+        state.account.balancePence = Math.max(0,(state.account.balancePence||0)+p);
+        state.account.lastDepositISO = new Date().toISOString();
+        state.account.startedISO = state.account.startedISO || new Date().toISOString();
+        save(state); render();
+      }}, '➕ Simulate deposit');
+
+      return el('div', { class:'card mt-3' },
+        el('div', { class:'card-header' }, el('div', { class:'card-title' }, '💼 Standing order')),
+        el('div', { class:'card-content' },
+          el('div', { class:'kv' },
+            el('div', {}, el('div', { class:'small' }, 'Amount (GBP)'), amountInput),
+            el('div', {}, el('div', { class:'small' }, 'Day of month'), dayInput)
+          ),
+          el('div', { class:'row mt-3' }, saveBtn, depositBtn)
+        )
+      );
+    }
+
+    function judgeyReply(text){
+      const t = text.toLowerCase();
+      const milestone = state.user.milestone?.trim() || 'your goal';
+      const prefix = labels(state.user.parentPersona) + ': ';
+      if (/balance|how much|what's in/.test(t)) {
+        return state.account.hideBalance
+          ? { type:'balance', text: prefix + `Why the curiosity? You’re saving for ${milestone}.`, action:'ask-why' }
+          : { type:'balance', text: prefix + `Looking is fine. Keep focused on ${milestone}.`, action:'visible' };
+      }
+      if (/(withdraw|transfer|take out|move|send).*(\d+|money|cash)?/.test(t) || /(need|pay).*\b(rent|bills|food|grocer|emergency|urgent)/.test(t)) {
+        if (/(rent|mortgage|medical|utility|bill|emergency|fraud|scam)/.test(t)) {
+          return { type:'withdraw', text: prefix + `That sounds essential. We'll allow it this time. How much?`, lenient:true };
+        }
+        return { type:'withdraw', text: prefix + `Hold up. You’re saving for ${milestone}. Explain why, how much, and what you’ll cut next month.`, action:'justify' };
+      }
+      return { type:'nudge', text: prefix + `Doing well. Any small expense you can skip this week for ${milestone}?` };
+    }
+
+    function renderChat(){
+      const wrapper = el('div', { class:'chat mt-3' });
+      const header = el('div', { class:'row mb-2' },
+        el('div', {}, '💬 ', el('b',{}, `Chat with ${labels(state.user.parentPersona)}`)),
+        el('label', { class:'toggle' },
+          (function(){
+            const c = el('input', { type:'checkbox' });
+            c.checked = !state.account.hideBalance;
+            c.addEventListener('change', ()=>{ state.account.hideBalance = !c.checked; save(state); render(); });
+            return c;
+          })(),
+          'Allow balance view'
+        )
+      );
+      const log = el('div', { class:'chat-log' });
+      if(state.chat.messages.length===0){
+        log.append(el('div', { class:'small' }, 'Ask to see your balance or request a withdrawal — but justify it.'));
+      } else {
+        state.chat.messages.forEach(m=>{
+          log.append(el('div', { class:'bubble '+(m.who==='you'?'you':'') }, m.text));
+        });
+      }
+      const input = el('input', { class:'input', placeholder:'Type your message...' });
+      const sendBtn = el('button', { class:'button icon', onClick: send }, '➡️');
+      const withdrawBtn = el('button', { class:'button secondary', onClick: ()=> openWithdraw() }, 'Request withdrawal');
+      function send(){
+        const val = (input.value||'').trim();
+        if(!val) return;
+        const you = { who:'you', text:val, at:new Date().toISOString() };
+        const ai = judgeyReply(val);
+        const bot = { who:'ai', text:ai.text, at:new Date().toISOString(), meta:ai };
+        state.chat.messages.push(you, bot);
+        input.value = '';
+        save(state); render();
+        setTimeout(()=>{ log.scrollTop = log.scrollHeight; }, 0);
+      }
+      input.addEventListener('keydown', e=>{ if(e.key==='Enter') send(); });
+      wrapper.append(header, log, el('div', { class:'row mt-2' }, input, sendBtn, withdrawBtn));
+      return wrapper;
+    }
+
+    function openWithdraw(){
+      const backdrop = el('div', { class:'modal-backdrop' });
+      const modal = el('div', { class:'modal' },
+        el('div', { class:'modal-header' }, `Ask ${labels(state.user.parentPersona)}`),
+        el('div', { class:'modal-content' },
+          el('div', { class:'small' }, 'Explain why you need the money. They’ll decide.'),
+          el('div', { class:'mt-3' },
+            el('div', { class:'small' }, 'Amount (£)'),
+            amount = el('input', { type:'number', class:'input' })
+          ),
+          el('div', { class:'mt-2' },
+            el('div', { class:'small' }, 'Why do you need this?'),
+            reason = el('textarea', { class:'textarea', placeholder:'Be specific. What changed? What’s essential? What will you cut next month?' })
+          ),
+          decision = el('div', { class:'mt-2 small hidden' }),
+          el('div', { class:'row mt-3' },
+            el('button', { class:'button', onClick: submit }, '➕ Submit'),
+            el('button', { class:'button secondary', onClick: close }, 'Close')
+          ),
+          el('hr',{}),
+          el('div', { class:'small' }, 'Demo only. No real money is moved. Persona nudges without shaming.')
+        )
+      );
+      let amount, reason, decision;
+      function close(){ document.body.removeChild(backdrop); }
+      function submit(){
+        const wants = Number(amount.value) > 0;
+        const essential = /(rent|mortgage|medical|utility|bill|emergency|fraud|scam|food|grocer)/i.test(reason.value||'');
+        const label = labels(state.user.parentPersona);
+        let allow=false, message='';
+        if(!wants) message = `${label}: Tell us how much you actually need, not a vague ‘some’.`;
+        else if(essential){ allow=true; message=`${label}: That sounds essential. We’ll allow this — adjust next month’s spending to stay on track.`; }
+        else { message = `${label}: Not convinced. You’re saving for ${state.user.milestone||'your goal'}. What will you cut next month to make up £${Number(amount.value).toFixed(0)}?`; }
+        decision.classList.remove('hidden');
+        decision.style.color = allow ? '#059669' : '#b45309';
+        decision.textContent = message;
+        const you = { who:'you', text:`Withdrawal request: £${amount.value} — ${reason.value}`, at:new Date().toISOString() };
+        const bot = { who:'ai', text:message, at:new Date().toISOString() };
+        state.chat.messages.push(you, bot);
+        if(allow){
+          state.account.balancePence = Math.max(0, (state.account.balancePence||0) - Math.round(Number(amount.value)*100));
+        }
+        save(state); render();
+      }
+      backdrop.addEventListener('click', e=>{ if(e.target===backdrop) close(); });
+      document.body.append(backdrop); backdrop.append(modal);
+    }
+
+    function renderDashboard(){
+      const card = el('div', { class:'card' },
+        el('div', { class:'card-header' },
+          el('div', { class:'card-title' }, '🐷 Bank of Mum & Dad'),
+          el('div', { class:'card-desc' }, `Building your ${state.user.milestone || 'goal'} — one standing order at a time.`)
+        ),
+        el('div', { class:'card-content' },
+          renderAccount(),
+          renderFund(),
+          renderProviders(),
+          renderStandingOrder(),
+          renderChat()
+        )
+      );
+      const controls = el('div', { class:'mt-3 debug' },
+        el('button', { class:'linklike', onClick: ()=>{
+          const p = Math.round((state.user.monthlyAmount||0)*100);
+          state.account.balancePence = Math.max(0,(state.account.balancePence||0)+p);
+          state.account.lastDepositISO = new Date().toISOString();
+          state.account.startedISO = state.account.startedISO || new Date().toISOString();
+          save(state); render();
+        }}, 'Simulate monthly deposit'),
+        ' · ',
+        el('button', { class:'linklike', onClick: ()=>{
+          state.account.balancePence = Math.max(0,(state.account.balancePence||0)+2500);
+          state.account.lastDepositISO = new Date().toISOString();
+          save(state); render();
+        }}, '+ £25'),
+        ' · ',
+        el('button', { class:'linklike', onClick: ()=>{ state.fund.nav = Math.max(0.99, state.fund.nav*(1+0.001)); state.fund.lastUpdateISO = new Date().toISOString(); save(state); render(); }}, 'Fund +0.1%'),
+        ' · ',
+        el('button', { class:'linklike', onClick: ()=>{ state.fund.nav = Math.max(0.99, state.fund.nav*(1-0.001)); state.fund.lastUpdateISO = new Date().toISOString(); save(state); render(); }}, 'Fund −0.1%'),
+        ' · ',
+        el('button', { class:'linklike', onClick: ()=>{ localStorage.removeItem(storageKey); state = load(); render(); }}, 'Reset app'),
+        el('div', { class:'small mt-2' }, `ISA pence: ${state.account.balancePence}`)
+      );
+      const footer = el('div', { class:'footer' }, 'Concept demo. No real banking/investing.');
+
+      const wrap = el('div', { class:'wrap' }, renderHeader(), card, footer, controls);
+      return el('div', { class:'container' }, wrap);
+    }
+
+    function renderOnboarding(){
+      const name = el('input', { class:'input', placeholder:'Alex' });
+      const milestone = el('input', { class:'input', placeholder:'House deposit, wedding, emergency fund...' });
+      milestone.value = 'first home deposit';
+      const amount = el('input', { type:'number', class:'input', value:150 });
+      const day = el('input', { type:'number', class:'input', min:'1', max:'28', value:25 });
+      const persona = el('select', { class:'select' },
+        el('option', { value:'mum-dad' }, 'Mum & Dad'),
+        el('option', { value:'mum' }, 'Mum only'),
+        el('option', { value:'dad' }, 'Dad only'),
+        el('option', { value:'two-mums' }, 'Two Mums'),
+        el('option', { value:'two-dads' }, 'Two Dads')
+      );
+      const k1 = el('input', { type:'checkbox' }); const k2 = el('input', { type:'checkbox' }); const k3 = el('input', { type:'checkbox' });
+      const startBtn = el('button', { class:'button', disabled:true, onClick: ()=>{
+        state.onboarded = true;
+        state.user = {
+          name: (name.value||'').trim() || 'Saver',
+          milestone: (milestone.value||'').trim() || 'your goal',
+          monthlyAmount: Number(amount.value)||0,
+          payday: Number(day.value)||1,
+          parentPersona: persona.value
+        };
+        state.account.startedISO = new Date().toISOString();
+        state.chat.messages = [ { who:'ai', text: `${labels(persona.value)}: Welcome, ${state.user.name}. We’ll keep you honest while you build your ${state.user.milestone}.`, at:new Date().toISOString() } ];
+        save(state); render();
+      }}, 'Get started');
+
+      function updateReady(){ startBtn.disabled = !(k1.checked && k2.checked && k3.checked); }
+      [k1,k2,k3].forEach(c=> c.addEventListener('change', updateReady));
+
+      const kycCard = el('div', { class:'card mt-3' },
+        el('div', { class:'card-content' },
+          el('div', { class:'small' }, el('b',{}, 'KYC & Consents (demo)')),
+          el('label', { class:'toggle' }, k1, ' I confirm UK residency & age 18+'),
+          el('label', { class:'toggle' }, k2, ' I certify I am not a PEP / sanctioned person'),
+          el('label', { class:'toggle' }, k3, ' I agree to Terms, Risk Disclosures & Privacy')
+        )
+      );
+
+      const providersCard = el('div', { class:'card mt-3' },
+        el('div', { class:'card-content' },
+          el('div', { class:'small' }, el('b',{}, 'Connect your bank (demo)')),
+          el('div', { class:'kv mt-2' },
+            el('button', { class:'button secondary', disabled:true }, 'TrueLayer'),
+            el('button', { class:'button secondary', disabled:true }, 'Plaid EU')
+          ),
+          el('div', { class:'small mt-2' }, 'In production, these launch real OAuth flows.')
+        )
+      );
+
+      const card = el('div', { class:'card' },
+        el('div', { class:'card-header' },
+          el('div', { class:'card-title' }, '🐷 Bank of Mum & Dad'),
+          el('div', { class:'card-desc' }, 'Cash ISA with an attitude. Let’s set up your goal.')
+        ),
+        el('div', { class:'card-content' },
+          el('div', {}, el('div', { class:'small' }, 'Name'), name),
+          el('div', { class:'mt-2' }, el('div', { class:'small' }, 'What are you saving for?'), milestone),
+          el('div', { class:'mt-2' }, el('div', { class:'small' }, 'Who keeps you in line?'), persona, el('div', { class:'small mt-2' }, 'This changes the AI’s voice and copy throughout the app.')),
+          el('div', { class:'kv mt-2' },
+            el('div', {}, el('div', { class:'small' }, 'Monthly amount (£)'), amount),
+            el('div', {}, el('div', { class:'small' }, 'Standing order day'), day)
+          ),
+          kycCard,
+          providersCard,
+          el('div', { class:'mt-3' }, startBtn),
+          el('div', { class:'small mt-2' }, 'This is a non-functional prototype. No real accounts or money.')
+        )
+      );
+      return el('div', { class:'container' }, el('div', { class:'wrap' }, card));
+    }
+
+    render();
+  </script>
+</body>
+</html>
